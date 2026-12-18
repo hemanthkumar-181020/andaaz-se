@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
 
+    # AWS configuration (matches backend/.env)
+    aws_region: str = "ap-southeast-2"
+    s3_bucket: str = ""
+    dynamodb_table: str = "recipes"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
