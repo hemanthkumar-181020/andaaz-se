@@ -1,16 +1,21 @@
 import asyncio
+import tempfile
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.config import get_settings
 from app.services.aws import (
     create_job_record,
     create_presigned_upload_url,
+    download_s3_object,
     get_job_record,
     update_job_status,
 )
+from app.services.language import get_language_detector
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -32,16 +37,43 @@ class StartJobResponse(BaseModel):
     status: str
 
 
+def run_language_detection_for_s3_key(s3_key: str) -> dict[str, Any]:
+    """Download an uploaded S3 video to a temp workspace and detect spoken languages."""
+    suffix = Path(s3_key).suffix or ".mp4"
+    with tempfile.TemporaryDirectory(prefix="andaaz_job_lid_") as tmp_dir:
+        local_video = Path(tmp_dir) / f"source{suffix}"
+        download_s3_object(s3_key, local_video)
+        result = get_language_detector().detect_segments(local_video)
+        return result.model_dump()
+
+
 async def _run_stub_pipeline(job_id: str) -> None:
     try:
         update_job_status(job_id, "PROCESSING")
-        await asyncio.sleep(2)
+        settings = get_settings()
+        language_detection: dict[str, Any] | None = None
+
+        if settings.language_job_integration_enabled:
+            record = get_job_record(job_id)
+            if record and record.get("s3_key"):
+                language_detection = await asyncio.to_thread(
+                    run_language_detection_for_s3_key,
+                    str(record["s3_key"]),
+                )
+        else:
+            await asyncio.sleep(2)
+
         stub_recipe = {
             "title": "Sample Recipe (Pipeline Stub)",
             "notes": "Upload & polling pipeline verified. AI extraction connects next.",
             "steps": [],
         }
-        update_job_status(job_id, "DONE", recipe=stub_recipe)
+        update_job_status(
+            job_id,
+            "DONE",
+            recipe=stub_recipe,
+            language_detection=language_detection,
+        )
     except Exception as exc:
         update_job_status(job_id, "FAILED", error=str(exc))
 
