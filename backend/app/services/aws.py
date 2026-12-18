@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import boto3
@@ -47,6 +48,16 @@ def create_presigned_upload_url(
     )
 
 
+def download_s3_object(s3_key: str, destination_path: str | Path) -> Path:
+    """Download an object from the configured S3 bucket to a local file path."""
+    settings = get_settings()
+    s3_client = get_s3_client()
+    dst = Path(destination_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    s3_client.download_file(settings.s3_bucket, s3_key, str(dst))
+    return dst
+
+
 def create_job_record(
     job_id: str,
     s3_key: str,
@@ -84,6 +95,7 @@ def update_job_status(
     status: str,
     *,
     recipe: dict[str, Any] | None = None,
+    language_detection: dict[str, Any] | None = None,
     error: str | None = None,
 ) -> dict[str, Any]:
     table = get_dynamodb_table()
@@ -99,6 +111,10 @@ def update_job_status(
     if recipe is not None:
         update_expr_parts.append("recipe = :recipe")
         expr_attr_values[":recipe"] = recipe
+
+    if language_detection is not None:
+        update_expr_parts.append("language_detection = :language_detection")
+        expr_attr_values[":language_detection"] = language_detection
 
     if error is not None:
         update_expr_parts.append("#error = :error")
